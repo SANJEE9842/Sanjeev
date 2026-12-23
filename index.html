@@ -65,6 +65,11 @@
         time: 0,
         motes: [],
         bladders: [],
+        junctions: [],
+        hearths: [],
+        chutes: [],
+        pipes: [],
+        pipePulses: [],
         airPulses: [],
         sparkles: [],
         activePointers: new Map(),
@@ -86,8 +91,10 @@
         state.heldKeys.clear();
         state.airPulses = [];
         state.sparkles = [];
+        state.pipePulses = [];
         initDustMotes();
         initBladders();
+        initPipeNetwork();
       }
 
       // Deterministic pseudo-random helper for consistent crystal/rock shapes per resize
@@ -118,6 +125,7 @@
         renderStaticGeodeBackground();
         initDustMotes();
         layoutBladders();
+        layoutPipeNetwork();
       }
 
       /**
@@ -419,6 +427,282 @@
             isWarm: Math.random() < 0.4 + charge * 0.4
           });
         }
+
+        // Inject a traveling air pulse into any pipe starting at this bladder
+        for (let i = 0; i < state.pipes.length; i++) {
+          const pipe = state.pipes[i];
+          if (pipe.fromType === 'bladder' && pipe.fromIndex === b.index) {
+            state.pipePulses.push({
+              pipeIndex: i,
+              progress: 0,
+              speed: 0.65 + charge * 0.65,
+              charge
+            });
+          }
+        }
+      }
+
+      function initPipeNetwork() {
+        state.junctions = [
+          { index: 0, x: 0, y: 0, glow: 0 },
+          { index: 1, x: 0, y: 0, glow: 0 }
+        ];
+        state.hearths = [
+          { index: 0, x: 0, y: 0, glow: 0 },
+          { index: 1, x: 0, y: 0, glow: 0 }
+        ];
+        state.chutes = [
+          { index: 0, x: 0, y: 0, glow: 0 },
+          { index: 1, x: 0, y: 0, glow: 0 }
+        ];
+
+        // Define spline connections: Bladders -> Junctions -> Hearths -> Output Chutes
+        state.pipes = [
+          { fromType: 'bladder', fromIndex: 0, toType: 'junction', toIndex: 0 },
+          { fromType: 'bladder', fromIndex: 1, toType: 'junction', toIndex: 0 },
+          { fromType: 'bladder', fromIndex: 2, toType: 'junction', toIndex: 1 },
+          { fromType: 'bladder', fromIndex: 3, toType: 'junction', toIndex: 1 },
+          { fromType: 'junction', fromIndex: 0, toType: 'hearth', toIndex: 0 },
+          { fromType: 'junction', fromIndex: 0, toType: 'hearth', toIndex: 1 },
+          { fromType: 'junction', fromIndex: 1, toType: 'hearth', toIndex: 0 },
+          { fromType: 'junction', fromIndex: 1, toType: 'hearth', toIndex: 1 },
+          { fromType: 'hearth', fromIndex: 0, toType: 'chute', toIndex: 0 },
+          { fromType: 'hearth', fromIndex: 1, toType: 'chute', toIndex: 1 }
+        ];
+
+        layoutPipeNetwork();
+      }
+
+      function getNodePosition(type, index) {
+        if (type === 'bladder' && state.bladders[index]) {
+          const b = state.bladders[index];
+          return { x: b.x, y: b.y - b.radius * 0.6 };
+        }
+        if (type === 'junction' && state.junctions[index]) {
+          return state.junctions[index];
+        }
+        if (type === 'hearth' && state.hearths[index]) {
+          return state.hearths[index];
+        }
+        if (type === 'chute' && state.chutes[index]) {
+          return state.chutes[index];
+        }
+        return { x: state.centerX, y: state.centerY };
+      }
+
+      function layoutPipeNetwork() {
+        if (!state.junctions.length) return;
+        const cx = state.centerX;
+        const cy = state.centerY;
+        const spreadX = Math.min(state.width * 0.24, state.minDim * 0.26);
+
+        state.junctions[0].x = cx - spreadX * 0.72;
+        state.junctions[0].y = cy + state.minDim * 0.04;
+        state.junctions[1].x = cx + spreadX * 0.72;
+        state.junctions[1].y = cy + state.minDim * 0.04;
+
+        state.hearths[0].x = cx - spreadX * 0.58;
+        state.hearths[0].y = cy - state.minDim * 0.14;
+        state.hearths[1].x = cx + spreadX * 0.58;
+        state.hearths[1].y = cy - state.minDim * 0.14;
+
+        state.chutes[0].x = cx - spreadX * 0.85;
+        state.chutes[0].y = cy - state.minDim * 0.31;
+        state.chutes[1].x = cx + spreadX * 0.85;
+        state.chutes[1].y = cy - state.minDim * 0.31;
+
+        for (let i = 0; i < state.pipes.length; i++) {
+          const pipe = state.pipes[i];
+          const p0 = getNodePosition(pipe.fromType, pipe.fromIndex);
+          const p3 = getNodePosition(pipe.toType, pipe.toIndex);
+          const dy = p3.y - p0.y;
+          pipe.p0 = { x: p0.x, y: p0.y };
+          pipe.p1 = { x: p0.x, y: p0.y + dy * 0.48 };
+          pipe.p2 = { x: p3.x, y: p3.y - dy * 0.48 };
+          pipe.p3 = { x: p3.x, y: p3.y };
+        }
+      }
+
+      function samplePipePoint(pipe, t) {
+        const u = 1 - t;
+        const tt = t * t;
+        const uu = u * u;
+        const uuu = uu * u;
+        const ttt = tt * t;
+        return {
+          x: uuu * pipe.p0.x + 3 * uu * t * pipe.p1.x + 3 * u * tt * pipe.p2.x + ttt * pipe.p3.x,
+          y: uuu * pipe.p0.y + 3 * uu * t * pipe.p1.y + 3 * u * tt * pipe.p2.y + ttt * pipe.p3.y
+        };
+      }
+
+      function updatePipePulses(dt) {
+        for (let i = 0; i < state.junctions.length; i++) {
+          state.junctions[i].glow = Math.max(0, state.junctions[i].glow - dt * 2.2);
+        }
+        for (let i = 0; i < state.hearths.length; i++) {
+          state.hearths[i].glow = Math.max(0, state.hearths[i].glow - dt * 1.6);
+        }
+        for (let i = 0; i < state.chutes.length; i++) {
+          state.chutes[i].glow = Math.max(0, state.chutes[i].glow - dt * 1.8);
+        }
+
+        for (let i = state.pipePulses.length - 1; i >= 0; i--) {
+          const pulse = state.pipePulses[i];
+          pulse.progress += pulse.speed * dt;
+          if (pulse.progress >= 1) {
+            const pipe = state.pipes[pulse.pipeIndex];
+            if (pipe.toType === 'junction') {
+              state.junctions[pipe.toIndex].glow = Math.min(1, state.junctions[pipe.toIndex].glow + 0.7);
+            } else if (pipe.toType === 'hearth') {
+              state.hearths[pipe.toIndex].glow = Math.min(1, state.hearths[pipe.toIndex].glow + 0.85);
+            } else if (pipe.toType === 'chute') {
+              state.chutes[pipe.toIndex].glow = Math.min(1, state.chutes[pipe.toIndex].glow + 0.9);
+            }
+
+            // Forward pulse to outgoing pipes from junctions or hearths
+            if (pipe.toType === 'junction' || pipe.toType === 'hearth') {
+              for (let j = 0; j < state.pipes.length; j++) {
+                const nextPipe = state.pipes[j];
+                if (nextPipe.fromType === pipe.toType && nextPipe.fromIndex === pipe.toIndex) {
+                  state.pipePulses.push({
+                    pipeIndex: j,
+                    progress: 0,
+                    speed: pulse.speed * 0.95,
+                    charge: pulse.charge * 0.9
+                  });
+                }
+              }
+            }
+            state.pipePulses.splice(i, 1);
+          }
+        }
+      }
+
+      function drawPipes() {
+        const tubeWidth = Math.max(11, Math.min(16, state.minDim * 0.02));
+
+        for (let i = 0; i < state.pipes.length; i++) {
+          const pipe = state.pipes[i];
+          if (!pipe.p0) continue;
+
+          ctx.save();
+          ctx.lineCap = 'round';
+
+          // 1. Dark copper outer tube
+          ctx.beginPath();
+          ctx.moveTo(pipe.p0.x, pipe.p0.y);
+          ctx.bezierCurveTo(pipe.p1.x, pipe.p1.y, pipe.p2.x, pipe.p2.y, pipe.p3.x, pipe.p3.y);
+          ctx.strokeStyle = '#24130e';
+          ctx.lineWidth = tubeWidth + 4;
+          ctx.stroke();
+
+          // 2. Warm dark copper body
+          ctx.strokeStyle = '#4a261a';
+          ctx.lineWidth = tubeWidth;
+          ctx.stroke();
+
+          // 3. Translucent crystal window channel
+          ctx.strokeStyle = 'rgba(176, 152, 232, 0.24)';
+          ctx.lineWidth = tubeWidth * 0.48;
+          ctx.stroke();
+
+          // 4. Crisp specular highlight along crystal window
+          ctx.strokeStyle = 'rgba(235, 220, 255, 0.28)';
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Draw traveling air pulses inside the crystal windows
+        for (let i = 0; i < state.pipePulses.length; i++) {
+          const pulse = state.pipePulses[i];
+          const pipe = state.pipes[pulse.pipeIndex];
+          if (!pipe || !pipe.p0) continue;
+
+          const pos = samplePipePoint(pipe, pulse.progress);
+          const r = tubeWidth * (0.45 + pulse.charge * 0.35);
+
+          ctx.save();
+          const grad = ctx.createRadialGradient(pos.x, pos.y, 0, pos.x, pos.y, r * 1.8);
+          grad.addColorStop(0, 'rgba(255, 238, 205, 0.95)');
+          grad.addColorStop(0.45, 'rgba(255, 172, 112, 0.72)');
+          grad.addColorStop(1, 'rgba(190, 120, 255, 0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(pos.x, pos.y, r * 1.8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      function drawNetworkNodes() {
+        const nodeR = Math.max(10, Math.min(16, state.minDim * 0.022));
+
+        // Junctions (brass/copper manifold rings)
+        for (let i = 0; i < state.junctions.length; i++) {
+          const j = state.junctions[i];
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(j.x, j.y, nodeR, 0, Math.PI * 2);
+          ctx.fillStyle = '#361c14';
+          ctx.fill();
+          ctx.lineWidth = 2.5;
+          ctx.strokeStyle = j.glow > 0.05 ? `rgba(255, 198, 138, ${0.5 + j.glow * 0.5})` : '#7c452d';
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.arc(j.x, j.y, nodeR * 0.45, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(200, 170, 255, ${0.35 + j.glow * 0.65})`;
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Hearths (warm ember chambers)
+        for (let i = 0; i < state.hearths.length; i++) {
+          const h = state.hearths[i];
+          const r = nodeR * 1.35;
+          ctx.save();
+          const ember = ctx.createRadialGradient(h.x, h.y, 2, h.x, h.y, r * 1.8);
+          ember.addColorStop(0, `rgba(255, 180, 100, ${0.35 + h.glow * 0.55})`);
+          ember.addColorStop(1, 'rgba(255, 90, 40, 0)');
+          ctx.fillStyle = ember;
+          ctx.beginPath();
+          ctx.arc(h.x, h.y, r * 1.8, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.beginPath();
+          ctx.arc(h.x, h.y, r, 0, Math.PI * 2);
+          ctx.fillStyle = '#2d1410';
+          ctx.fill();
+          ctx.lineWidth = 2.5;
+          ctx.strokeStyle = '#9c5434';
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.arc(h.x, h.y, r * 0.52, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(255, 152, 82, ${0.5 + h.glow * 0.5})`;
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Output Chutes (crystal exhaust vents)
+        for (let i = 0; i < state.chutes.length; i++) {
+          const c = state.chutes[i];
+          const r = nodeR * 1.1;
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(c.x - r, c.y + r * 0.5);
+          ctx.lineTo(c.x - r * 0.65, c.y - r * 0.8);
+          ctx.lineTo(c.x + r * 0.65, c.y - r * 0.8);
+          ctx.lineTo(c.x + r, c.y + r * 0.5);
+          ctx.closePath();
+          ctx.fillStyle = '#261428';
+          ctx.fill();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = c.glow > 0.05 ? `rgba(255, 224, 178, ${0.55 + c.glow * 0.45})` : 'rgba(178, 140, 238, 0.55)';
+          ctx.stroke();
+          ctx.restore();
+        }
       }
 
       function updateBladders(dt) {
@@ -555,6 +839,7 @@
         }
 
         updateBladders(dt);
+        updatePipePulses(dt);
         updateParticles(dt);
 
         for (let i = 0; i < state.motes.length; i++) {
@@ -607,10 +892,14 @@
           ctx.fill();
         }
 
-        // 4. Interactive Air Bladder nodes
+        // 4. Spline/segment pipe system & network nodes
+        drawPipes();
+        drawNetworkNodes();
+
+        // 5. Interactive Air Bladder nodes
         drawBladders();
 
-        // 5. Pressurized Air Pulse & Quartz Sparkle particles
+        // 6. Pressurized Air Pulse & Quartz Sparkle particles
         drawParticles();
       }
 
