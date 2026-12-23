@@ -65,6 +65,8 @@
         time: 0,
         motes: [],
         bladders: [],
+        airPulses: [],
+        sparkles: [],
         activePointers: new Map(),
         heldKeys: new Set(),
         lastTime: 0
@@ -82,6 +84,8 @@
         state.lastTime = 0;
         state.activePointers.clear();
         state.heldKeys.clear();
+        state.airPulses = [];
+        state.sparkles = [];
         initDustMotes();
         initBladders();
       }
@@ -356,6 +360,7 @@
       function syncBladderHeldStates() {
         for (let i = 0; i < state.bladders.length; i++) {
           const b = state.bladders[i];
+          const wasHeld = b.isHeld;
           let pointerHeld = false;
           for (const idx of state.activePointers.values()) {
             if (idx === i) {
@@ -364,6 +369,55 @@
             }
           }
           b.isHeld = pointerHeld || state.heldKeys.has(b.keyCode);
+
+          if (wasHeld && !b.isHeld) {
+            releaseBladder(b);
+          }
+        }
+      }
+
+      function releaseBladder(b) {
+        const charge = Math.max(0, Math.min(1, Math.max(b.compression, b.pressure)));
+        if (charge < 0.06) return;
+
+        // Elastic recoil impulse: snap back past rest shape and settle
+        b.compressionVel = -(6.5 + charge * 10.5);
+
+        // Spawn pressurized Air Pulse particles proportional to stored charge
+        const pulseCount = Math.max(1, Math.round(2 + charge * 6));
+        const originY = b.y - b.radius * 0.75;
+        for (let i = 0; i < pulseCount; i++) {
+          const spread = (Math.random() - 0.5) * (0.35 + charge * 0.35);
+          const speed = (180 + charge * 320) * (0.8 + Math.random() * 0.4);
+          state.airPulses.push({
+            x: b.x + (Math.random() - 0.5) * b.radius * 0.45,
+            y: originY,
+            vx: Math.sin(spread) * speed,
+            vy: -Math.cos(spread) * speed,
+            radius: 4 + charge * 10 * (0.6 + Math.random() * 0.6),
+            life: 0,
+            maxLife: 0.42 + charge * 0.38 + Math.random() * 0.15,
+            charge
+          });
+        }
+
+        // Spawn subtle quartz sparkle particles on launch
+        const sparkleCount = Math.round(4 + charge * 10);
+        for (let i = 0; i < sparkleCount; i++) {
+          const angle = -Math.PI * 0.5 + (Math.random() - 0.5) * Math.PI * 1.1;
+          const speed = 55 + Math.random() * (95 + charge * 120);
+          state.sparkles.push({
+            x: b.x + Math.cos(angle) * b.radius * 0.65,
+            y: b.y + Math.sin(angle) * b.radius * 0.65,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed - 20,
+            size: 2.2 + Math.random() * (2.5 + charge * 2.5),
+            rotation: Math.random() * Math.PI,
+            rotSpeed: (Math.random() - 0.5) * 6,
+            life: 0,
+            maxLife: 0.35 + Math.random() * 0.35,
+            isWarm: Math.random() < 0.4 + charge * 0.4
+          });
         }
       }
 
@@ -501,6 +555,7 @@
         }
 
         updateBladders(dt);
+        updateParticles(dt);
 
         for (let i = 0; i < state.motes.length; i++) {
           const m = state.motes[i];
@@ -554,6 +609,93 @@
 
         // 4. Interactive Air Bladder nodes
         drawBladders();
+
+        // 5. Pressurized Air Pulse & Quartz Sparkle particles
+        drawParticles();
+      }
+
+      function updateParticles(dt) {
+        for (let i = state.airPulses.length - 1; i >= 0; i--) {
+          const p = state.airPulses[i];
+          p.life += dt;
+          if (p.life >= p.maxLife) {
+            state.airPulses.splice(i, 1);
+            continue;
+          }
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          p.vx *= Math.exp(-2.4 * dt);
+          p.vy *= Math.exp(-1.8 * dt);
+          p.radius += (18 + p.charge * 26) * dt;
+        }
+
+        for (let i = state.sparkles.length - 1; i >= 0; i--) {
+          const s = state.sparkles[i];
+          s.life += dt;
+          if (s.life >= s.maxLife) {
+            state.sparkles.splice(i, 1);
+            continue;
+          }
+          s.x += s.vx * dt;
+          s.y += s.vy * dt;
+          s.vx *= Math.exp(-3.5 * dt);
+          s.vy *= Math.exp(-3.5 * dt);
+          s.rotation += s.rotSpeed * dt;
+        }
+      }
+
+      function drawParticles() {
+        // Air Pulse particles
+        for (let i = 0; i < state.airPulses.length; i++) {
+          const p = state.airPulses[i];
+          const t = p.life / p.maxLife;
+          const alpha = (1 - t) * (1 - t) * (0.45 + p.charge * 0.4);
+
+          ctx.save();
+          const grad = ctx.createRadialGradient(p.x, p.y, p.radius * 0.15, p.x, p.y, p.radius);
+          grad.addColorStop(0, `rgba(255, 224, 178, ${(alpha * 0.55).toFixed(3)})`);
+          grad.addColorStop(0.6, `rgba(255, 168, 120, ${(alpha * 0.35).toFixed(3)})`);
+          grad.addColorStop(1, 'rgba(198, 140, 255, 0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.strokeStyle = `rgba(255, 232, 200, ${(alpha * 0.65).toFixed(3)})`;
+          ctx.lineWidth = 1.25;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.radius * 0.72, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Quartz Sparkle particles
+        for (let i = 0; i < state.sparkles.length; i++) {
+          const s = state.sparkles[i];
+          const t = s.life / s.maxLife;
+          const alpha = Math.sin(Math.PI * Math.min(1, t * 1.1)) * 0.85;
+          const sz = s.size * (1 - t * 0.45);
+
+          ctx.save();
+          ctx.translate(s.x, s.y);
+          ctx.rotate(s.rotation);
+          ctx.fillStyle = s.isWarm
+            ? `rgba(255, 224, 172, ${alpha.toFixed(3)})`
+            : `rgba(220, 190, 255, ${alpha.toFixed(3)})`;
+
+          ctx.beginPath();
+          ctx.moveTo(0, -sz);
+          ctx.lineTo(sz * 0.32, -sz * 0.32);
+          ctx.lineTo(sz, 0);
+          ctx.lineTo(sz * 0.32, sz * 0.32);
+          ctx.lineTo(0, sz);
+          ctx.lineTo(-sz * 0.32, sz * 0.32);
+          ctx.lineTo(-sz, 0);
+          ctx.lineTo(-sz * 0.32, -sz * 0.32);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
       }
 
       function loop(timestamp) {
