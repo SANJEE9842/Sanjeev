@@ -66,6 +66,18 @@
         },
         {
           id: 2,
+          name: 'Twin Flues',
+          bladderCount: 2,
+          junctionCount: 1,
+          hearthCount: 1,
+          chuteCount: 2,
+          coolRate: 0.032,
+          spinnerCount: 0,
+          fallingShards: false,
+          stabilityRate: 0.11
+        },
+        {
+          id: 3,
           name: 'Twin Manifolds',
           bladderCount: 4,
           junctionCount: 2,
@@ -554,6 +566,14 @@
             state.pipes.push({ fromType: 'bladder', fromIndex: i, toType: 'hearth', toIndex: 0 });
           }
           state.pipes.push({ fromType: 'hearth', fromIndex: 0, toType: 'chute', toIndex: 0 });
+        } else if (cfg.junctionCount === 1) {
+          // Twin Flues: Bladders -> Central Hearth -> Valve Junction -> Left/Right Chutes
+          for (let i = 0; i < cfg.bladderCount; i++) {
+            state.pipes.push({ fromType: 'bladder', fromIndex: i, toType: 'hearth', toIndex: 0 });
+          }
+          state.pipes.push({ fromType: 'hearth', fromIndex: 0, toType: 'junction', toIndex: 0 });
+          state.pipes.push({ fromType: 'junction', fromIndex: 0, toType: 'chute', toIndex: 0 });
+          state.pipes.push({ fromType: 'junction', fromIndex: 0, toType: 'chute', toIndex: 1 });
         } else {
           // Full manifold: Bladders -> Junctions -> Hearths -> Output Chutes
           state.pipes = [
@@ -596,7 +616,10 @@
         const cy = state.centerY;
         const spreadX = Math.min(state.width * 0.24, state.minDim * 0.26);
 
-        if (state.junctions.length >= 2) {
+        if (state.junctions.length === 1) {
+          state.junctions[0].x = cx;
+          state.junctions[0].y = cy - state.minDim * 0.17;
+        } else if (state.junctions.length >= 2) {
           state.junctions[0].x = cx - spreadX * 0.72;
           state.junctions[0].y = cy + state.minDim * 0.04;
           state.junctions[1].x = cx + spreadX * 0.72;
@@ -605,7 +628,7 @@
 
         if (state.hearths.length === 1) {
           state.hearths[0].x = cx;
-          state.hearths[0].y = cy - state.minDim * 0.08;
+          state.hearths[0].y = state.junctions.length === 1 ? cy + state.minDim * 0.01 : cy - state.minDim * 0.08;
         } else {
           state.hearths[0].x = cx - spreadX * 0.58;
           state.hearths[0].y = cy - state.minDim * 0.14;
@@ -641,11 +664,14 @@
       }
 
       function updateJunctionArrowTargets() {
+        const cfg = getLevelConfig();
         for (let i = 0; i < state.junctions.length; i++) {
           const j = state.junctions[i];
-          const targetHearth = state.hearths[j.selectedBranch];
-          if (targetHearth) {
-            j.targetArrowAngle = Math.atan2(targetHearth.y - j.y, targetHearth.x - j.x);
+          const targetNode = cfg.junctionCount === 1
+            ? state.chutes[j.selectedBranch]
+            : state.hearths[j.selectedBranch];
+          if (targetNode) {
+            j.targetArrowAngle = Math.atan2(targetNode.y - j.y, targetNode.x - j.x);
           }
         }
       }
