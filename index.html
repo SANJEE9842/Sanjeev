@@ -24,6 +24,7 @@
       display: block;
       width: 100vw;
       height: 100vh;
+      touch-action: none;
     }
   </style>
 </head>
@@ -47,6 +48,9 @@
         GAME_OVER: 'game_over'
       });
 
+      const BLADDER_KEYS = ['KeyA', 'KeyS', 'KeyD', 'KeyF'];
+      const BLADDER_LABELS = ['A', 'S', 'D', 'F'];
+
       const state = {
         mode: GAME_STATES.MENU,
         level: 1,
@@ -60,6 +64,9 @@
         minDim: 0,
         time: 0,
         motes: [],
+        bladders: [],
+        activePointers: new Map(),
+        heldKeys: new Set(),
         lastTime: 0
       };
 
@@ -73,7 +80,10 @@
         state.level = Math.max(1, levelNumber);
         state.levelTime = 0;
         state.lastTime = 0;
+        state.activePointers.clear();
+        state.heldKeys.clear();
         initDustMotes();
+        initBladders();
       }
 
       // Deterministic pseudo-random helper for consistent crystal/rock shapes per resize
@@ -103,6 +113,7 @@
 
         renderStaticGeodeBackground();
         initDustMotes();
+        layoutBladders();
       }
 
       /**
@@ -306,6 +317,180 @@
         }
       }
 
+      function initBladders() {
+        state.bladders = BLADDER_LABELS.map((label, index) => ({
+          index,
+          label,
+          keyCode: BLADDER_KEYS[index],
+          x: 0,
+          y: 0,
+          radius: 40,
+          isHeld: false,
+          compression: 0,
+          compressionVel: 0,
+          pressure: 0,
+          pulsePhase: index * 1.1
+        }));
+        layoutBladders();
+      }
+
+      function layoutBladders() {
+        if (!state.bladders.length) return;
+        const count = state.bladders.length;
+        const radius = Math.max(28, Math.min(54, state.minDim * 0.068));
+        const spacing = Math.min(radius * 2.9, (state.width * 0.68) / count);
+        const totalWidth = spacing * (count - 1);
+        const startX = state.centerX - totalWidth * 0.5;
+        const baseY = state.centerY + state.minDim * 0.22;
+
+        for (let i = 0; i < count; i++) {
+          const b = state.bladders[i];
+          const norm = (i / (count - 1)) * 2 - 1; // -1 to 1
+          b.x = startX + i * spacing;
+          // Subtle downward arc toward the center
+          b.y = baseY + (1 - norm * norm) * radius * 0.35;
+          b.radius = radius;
+        }
+      }
+
+      function syncBladderHeldStates() {
+        for (let i = 0; i < state.bladders.length; i++) {
+          const b = state.bladders[i];
+          let pointerHeld = false;
+          for (const idx of state.activePointers.values()) {
+            if (idx === i) {
+              pointerHeld = true;
+              break;
+            }
+          }
+          b.isHeld = pointerHeld || state.heldKeys.has(b.keyCode);
+        }
+      }
+
+      function updateBladders(dt) {
+        for (let i = 0; i < state.bladders.length; i++) {
+          const b = state.bladders[i];
+          const targetCompression = b.isHeld ? 1 : 0;
+
+          if (b.isHeld) {
+            // Smoothly compress while held
+            const ease = 1 - Math.exp(-11 * dt);
+            b.compression += (targetCompression - b.compression) * ease;
+            b.compressionVel = 0;
+            b.pressure = Math.min(1, b.pressure + dt * 0.85);
+          } else {
+            // Springy release back to rest
+            const stiffness = 180;
+            const damping = 14;
+            const force = (targetCompression - b.compression) * stiffness;
+            b.compressionVel = (b.compressionVel + force * dt) * Math.exp(-damping * dt);
+            b.compression += b.compressionVel * dt;
+            b.pressure = Math.max(0, b.pressure - dt * 1.35);
+          }
+        }
+      }
+
+      function drawBladders() {
+        for (let i = 0; i < state.bladders.length; i++) {
+          const b = state.bladders[i];
+          const comp = Math.max(-0.2, Math.min(1.1, b.compression));
+          const scaleX = 1 + comp * 0.24;
+          const scaleY = 1 - comp * 0.34;
+          const tremor = b.pressure > 0.65
+            ? Math.sin(state.time * 42 + b.pulsePhase) * (b.pressure - 0.65) * 3.5
+            : 0;
+
+          ctx.save();
+          // Anchor squash-and-stretch near the bottom base of the sac
+          const anchorY = b.y + b.radius * 0.75;
+          ctx.translate(b.x + tremor, anchorY);
+          ctx.scale(scaleX, scaleY);
+          ctx.translate(0, -b.radius * 0.75);
+
+          // Outer pressure glow
+          if (b.pressure > 0.02) {
+            const glowR = b.radius * (1.35 + b.pressure * 0.45);
+            const glow = ctx.createRadialGradient(0, 0, b.radius * 0.2, 0, 0, glowR);
+            glow.addColorStop(0, `rgba(255, 168, 108, ${(b.pressure * 0.42).toFixed(3)})`);
+            glow.addColorStop(1, 'rgba(255, 120, 180, 0)');
+            ctx.fillStyle = glow;
+            ctx.beginPath();
+            ctx.arc(0, 0, glowR, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // Faceted quartz sac vertices (8-sided organic crystal)
+          const sides = 8;
+          const verts = [];
+          for (let s = 0; s < sides; s++) {
+            const a = (s / sides) * Math.PI * 2 - Math.PI * 0.5;
+            const facetMod = s % 2 === 0 ? 1.0 : 0.88;
+            const rx = b.radius * 0.96 * facetMod;
+            const ry = b.radius * 1.08 * facetMod;
+            verts.push({
+              x: Math.cos(a) * rx,
+              y: Math.sin(a) * ry
+            });
+          }
+
+          // Sac body gradient (shifts from cool quartz-lavender to warm pressurized amber)
+          const p = b.pressure;
+          const r1 = Math.round(168 + p * 87);
+          const g1 = Math.round(142 + p * 54);
+          const b1 = Math.round(255 - p * 135);
+          const r2 = Math.round(74 + p * 110);
+          const g2 = Math.round(42 + p * 36);
+          const b2 = Math.round(138 - p * 40);
+
+          const bodyGrad = ctx.createRadialGradient(-b.radius * 0.25, -b.radius * 0.3, b.radius * 0.1, 0, 0, b.radius * 1.15);
+          bodyGrad.addColorStop(0, `rgba(${r1}, ${g1}, ${b1}, 0.88)`);
+          bodyGrad.addColorStop(1, `rgba(${r2}, ${g2}, ${b2}, 0.92)`);
+
+          ctx.beginPath();
+          ctx.moveTo(verts[0].x, verts[0].y);
+          for (let s = 1; s < sides; s++) {
+            ctx.lineTo(verts[s].x, verts[s].y);
+          }
+          ctx.closePath();
+          ctx.fillStyle = bodyGrad;
+          ctx.fill();
+
+          // Internal crystal facet lines
+          ctx.strokeStyle = `rgba(255, 240, 255, ${(0.18 + p * 0.25).toFixed(3)})`;
+          ctx.lineWidth = 1;
+          for (let s = 0; s < sides; s += 2) {
+            ctx.beginPath();
+            ctx.moveTo(0, -b.radius * 0.1);
+            ctx.lineTo(verts[s].x, verts[s].y);
+            ctx.stroke();
+          }
+
+          // Crisp outer quartz rim
+          ctx.beginPath();
+          ctx.moveTo(verts[0].x, verts[0].y);
+          for (let s = 1; s < sides; s++) {
+            ctx.lineTo(verts[s].x, verts[s].y);
+          }
+          ctx.closePath();
+          ctx.strokeStyle = b.isHeld
+            ? 'rgba(255, 224, 178, 0.9)'
+            : 'rgba(216, 192, 255, 0.55)';
+          ctx.lineWidth = b.isHeld ? 2.2 : 1.5;
+          ctx.stroke();
+
+          ctx.restore();
+
+          // Keycap label beneath the bladder
+          ctx.save();
+          ctx.font = `600 ${Math.max(12, Math.round(b.radius * 0.34))}px system-ui, -apple-system, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = b.isHeld ? 'rgba(255, 224, 178, 0.95)' : 'rgba(216, 192, 255, 0.65)';
+          ctx.fillText(b.label, b.x, b.y + b.radius * 1.32);
+          ctx.restore();
+        }
+      }
+
       function update(dt) {
         if (state.mode === GAME_STATES.PAUSED) return;
 
@@ -314,6 +499,8 @@
         if (state.mode === GAME_STATES.PLAYING) {
           state.levelTime += dt;
         }
+
+        updateBladders(dt);
 
         for (let i = 0; i < state.motes.length; i++) {
           const m = state.motes[i];
@@ -364,6 +551,9 @@
           ctx.fillStyle = `rgba(${m.color}, ${alpha.toFixed(3)})`;
           ctx.fill();
         }
+
+        // 4. Interactive Air Bladder nodes
+        drawBladders();
       }
 
       function loop(timestamp) {
@@ -377,6 +567,74 @@
 
         requestAnimationFrame(loop);
       }
+
+      function findBladderAt(x, y) {
+        for (let i = 0; i < state.bladders.length; i++) {
+          const b = state.bladders[i];
+          const dx = x - b.x;
+          const dy = y - b.y;
+          if (dx * dx + dy * dy <= (b.radius * 1.25) * (b.radius * 1.25)) {
+            return i;
+          }
+        }
+        return -1;
+      }
+
+      canvas.addEventListener('pointerdown', (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        const idx = findBladderAt(x, y);
+        if (idx !== -1) {
+          canvas.setPointerCapture(e.pointerId);
+          state.activePointers.set(e.pointerId, idx);
+          syncBladderHeldStates();
+        }
+      });
+
+      canvas.addEventListener('pointermove', (e) => {
+        if (!state.activePointers.has(e.pointerId)) return;
+        const rect = canvas.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        const idx = findBladderAt(x, y);
+        if (idx !== -1) {
+          state.activePointers.set(e.pointerId, idx);
+        } else {
+          state.activePointers.delete(e.pointerId);
+        }
+        syncBladderHeldStates();
+      });
+
+      function releasePointer(e) {
+        if (state.activePointers.delete(e.pointerId)) {
+          syncBladderHeldStates();
+        }
+      }
+
+      canvas.addEventListener('pointerup', releasePointer);
+      canvas.addEventListener('pointercancel', releasePointer);
+
+      window.addEventListener('keydown', (e) => {
+        if (e.repeat) return;
+        if (BLADDER_KEYS.includes(e.code)) {
+          state.heldKeys.add(e.code);
+          syncBladderHeldStates();
+        }
+      });
+
+      window.addEventListener('keyup', (e) => {
+        if (BLADDER_KEYS.includes(e.code)) {
+          state.heldKeys.delete(e.code);
+          syncBladderHeldStates();
+        }
+      });
+
+      window.addEventListener('blur', () => {
+        state.activePointers.clear();
+        state.heldKeys.clear();
+        syncBladderHeldStates();
+      });
 
       window.addEventListener('resize', resize);
       resize();
