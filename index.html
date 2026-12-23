@@ -444,8 +444,8 @@
 
       function initPipeNetwork() {
         state.junctions = [
-          { index: 0, x: 0, y: 0, glow: 0 },
-          { index: 1, x: 0, y: 0, glow: 0 }
+          { index: 0, x: 0, y: 0, glow: 0, selectedBranch: 0, arrowAngle: -Math.PI * 0.5, targetArrowAngle: -Math.PI * 0.5, label: '1' },
+          { index: 1, x: 0, y: 0, glow: 0, selectedBranch: 1, arrowAngle: -Math.PI * 0.5, targetArrowAngle: -Math.PI * 0.5, label: '2' }
         ];
         state.hearths = [
           { index: 0, x: 0, y: 0, glow: 0 },
@@ -521,6 +521,29 @@
           pipe.p2 = { x: p3.x, y: p3.y - dy * 0.48 };
           pipe.p3 = { x: p3.x, y: p3.y };
         }
+
+        updateJunctionArrowTargets();
+        for (let i = 0; i < state.junctions.length; i++) {
+          state.junctions[i].arrowAngle = state.junctions[i].targetArrowAngle;
+        }
+      }
+
+      function updateJunctionArrowTargets() {
+        for (let i = 0; i < state.junctions.length; i++) {
+          const j = state.junctions[i];
+          const targetHearth = state.hearths[j.selectedBranch];
+          if (targetHearth) {
+            j.targetArrowAngle = Math.atan2(targetHearth.y - j.y, targetHearth.x - j.x);
+          }
+        }
+      }
+
+      function toggleJunction(index) {
+        const j = state.junctions[index];
+        if (!j) return;
+        j.selectedBranch = j.selectedBranch === 0 ? 1 : 0;
+        j.glow = Math.min(1, j.glow + 0.55);
+        updateJunctionArrowTargets();
       }
 
       function samplePipePoint(pipe, t) {
@@ -537,7 +560,10 @@
 
       function updatePipePulses(dt) {
         for (let i = 0; i < state.junctions.length; i++) {
-          state.junctions[i].glow = Math.max(0, state.junctions[i].glow - dt * 2.2);
+          const j = state.junctions[i];
+          j.glow = Math.max(0, j.glow - dt * 2.2);
+          const diff = j.targetArrowAngle - j.arrowAngle;
+          j.arrowAngle += diff * (1 - Math.exp(-16 * dt));
         }
         for (let i = 0; i < state.hearths.length; i++) {
           state.hearths[i].glow = Math.max(0, state.hearths[i].glow - dt * 1.6);
@@ -559,11 +585,28 @@
               state.chutes[pipe.toIndex].glow = Math.min(1, state.chutes[pipe.toIndex].glow + 0.9);
             }
 
-            // Forward pulse to outgoing pipes from junctions or hearths
-            if (pipe.toType === 'junction' || pipe.toType === 'hearth') {
+            // Forward pulse to outgoing pipes from junctions (selected branch only) or hearths
+            if (pipe.toType === 'junction') {
+              const junction = state.junctions[pipe.toIndex];
               for (let j = 0; j < state.pipes.length; j++) {
                 const nextPipe = state.pipes[j];
-                if (nextPipe.fromType === pipe.toType && nextPipe.fromIndex === pipe.toIndex) {
+                if (
+                  nextPipe.fromType === 'junction' &&
+                  nextPipe.fromIndex === pipe.toIndex &&
+                  nextPipe.toIndex === junction.selectedBranch
+                ) {
+                  state.pipePulses.push({
+                    pipeIndex: j,
+                    progress: 0,
+                    speed: pulse.speed * 0.95,
+                    charge: pulse.charge * 0.9
+                  });
+                }
+              }
+            } else if (pipe.toType === 'hearth') {
+              for (let j = 0; j < state.pipes.length; j++) {
+                const nextPipe = state.pipes[j];
+                if (nextPipe.fromType === 'hearth' && nextPipe.fromIndex === pipe.toIndex) {
                   state.pipePulses.push({
                     pipeIndex: j,
                     progress: 0,
@@ -638,22 +681,50 @@
       function drawNetworkNodes() {
         const nodeR = Math.max(10, Math.min(16, state.minDim * 0.022));
 
-        // Junctions (brass/copper manifold rings)
+        // Junctions (clickable/key-toggled brass valve housings with arrow indicator)
         for (let i = 0; i < state.junctions.length; i++) {
           const j = state.junctions[i];
+          const jr = nodeR * 1.35;
           ctx.save();
           ctx.beginPath();
-          ctx.arc(j.x, j.y, nodeR, 0, Math.PI * 2);
-          ctx.fillStyle = '#361c14';
+          ctx.arc(j.x, j.y, jr, 0, Math.PI * 2);
+          ctx.fillStyle = '#2d160f';
           ctx.fill();
-          ctx.lineWidth = 2.5;
-          ctx.strokeStyle = j.glow > 0.05 ? `rgba(255, 198, 138, ${0.5 + j.glow * 0.5})` : '#7c452d';
+          ctx.lineWidth = 2.8;
+          ctx.strokeStyle = j.glow > 0.05
+            ? `rgba(255, 212, 138, ${0.65 + j.glow * 0.35})`
+            : '#b5743c';
           ctx.stroke();
 
+          // Inner brass plate
           ctx.beginPath();
-          ctx.arc(j.x, j.y, nodeR * 0.45, 0, Math.PI * 2);
-          ctx.fillStyle = `rgba(200, 170, 255, ${0.35 + j.glow * 0.65})`;
+          ctx.arc(j.x, j.y, jr * 0.72, 0, Math.PI * 2);
+          ctx.fillStyle = '#472517';
           ctx.fill();
+
+          // Brass arrow indicator pointing along selected branch
+          ctx.save();
+          ctx.translate(j.x, j.y);
+          ctx.rotate(j.arrowAngle);
+          ctx.beginPath();
+          ctx.moveTo(jr * 0.58, 0);
+          ctx.lineTo(-jr * 0.25, -jr * 0.34);
+          ctx.lineTo(-jr * 0.1, 0);
+          ctx.lineTo(-jr * 0.25, jr * 0.34);
+          ctx.closePath();
+          ctx.fillStyle = j.glow > 0.05 ? '#ffe3a8' : '#e0a958';
+          ctx.fill();
+          ctx.strokeStyle = '#6e3c16';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.restore();
+
+          // Subtle keycap badge beside the valve
+          ctx.font = `700 ${Math.max(10, Math.round(jr * 0.55))}px system-ui, -apple-system, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = 'rgba(255, 224, 178, 0.72)';
+          ctx.fillText(j.label, j.x, j.y + jr + 10);
           ctx.restore();
         }
 
@@ -1011,10 +1082,30 @@
         return -1;
       }
 
+      function findJunctionAt(x, y) {
+        const hitR = Math.max(22, state.minDim * 0.04);
+        for (let i = 0; i < state.junctions.length; i++) {
+          const j = state.junctions[i];
+          const dx = x - j.x;
+          const dy = y - j.y;
+          if (dx * dx + dy * dy <= hitR * hitR) {
+            return i;
+          }
+        }
+        return -1;
+      }
+
       canvas.addEventListener('pointerdown', (e) => {
         const rect = canvas.getBoundingClientRect();
         const x = e.clientX - rect.left;
         const y = e.clientY - rect.top;
+
+        const junctionIdx = findJunctionAt(x, y);
+        if (junctionIdx !== -1) {
+          toggleJunction(junctionIdx);
+          return;
+        }
+
         const idx = findBladderAt(x, y);
         if (idx !== -1) {
           canvas.setPointerCapture(e.pointerId);
@@ -1048,6 +1139,14 @@
 
       window.addEventListener('keydown', (e) => {
         if (e.repeat) return;
+        if (e.code === 'Digit1' || e.code === 'KeyQ') {
+          toggleJunction(0);
+          return;
+        }
+        if (e.code === 'Digit2' || e.code === 'KeyE') {
+          toggleJunction(1);
+          return;
+        }
         if (BLADDER_KEYS.includes(e.code)) {
           state.heldKeys.add(e.code);
           syncBladderHeldStates();
