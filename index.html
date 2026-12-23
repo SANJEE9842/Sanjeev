@@ -56,6 +56,9 @@
         level: 1,
         score: 0,
         levelTime: 0,
+        stability: 0,
+        hazardTimer: 0,
+        failReason: '',
         width: 0,
         height: 0,
         dpr: 1,
@@ -90,6 +93,9 @@
       function resetLevel(levelNumber = state.level) {
         state.level = Math.max(1, levelNumber);
         state.levelTime = 0;
+        state.stability = 0;
+        state.hazardTimer = 0;
+        state.failReason = '';
         state.lastTime = 0;
         state.activePointers.clear();
         state.heldKeys.clear();
@@ -1329,6 +1335,143 @@
         }
       }
 
+      function updateStability(dt) {
+        if (state.mode !== GAME_STATES.PLAYING) return;
+
+        let allHearthsInBand = state.hearths.length > 0;
+        let hearthHazard = false;
+        let hazardMsg = '';
+
+        for (let i = 0; i < state.hearths.length; i++) {
+          const h = state.hearths[i];
+          if (h.temp < h.targetMin || h.temp > h.targetMax) {
+            allHearthsInBand = false;
+          }
+          if (h.temp > 0.92) {
+            hearthHazard = true;
+            hazardMsg = 'Hearth overheated!';
+          } else if (h.temp < 0.08) {
+            hearthHazard = true;
+            hazardMsg = 'Hearth froze out!';
+          }
+        }
+
+        let chutesBalanced = true;
+        let chuteHazard = false;
+        if (state.chutes.length >= 2) {
+          const left = state.chutes[0].throughput;
+          const right = state.chutes[1].throughput;
+          const total = left + right;
+          const ratio = total > 0.01 ? left / total : 0.5;
+          chutesBalanced = ratio >= 0.35 && ratio <= 0.65;
+          if (total > 3 && (ratio < 0.22 || ratio > 0.78)) {
+            chuteHazard = true;
+            hazardMsg = 'Chute overflow / starvation!';
+          }
+        }
+
+        if (allHearthsInBand && chutesBalanced) {
+          state.stability = Math.min(1, state.stability + dt * 0.1);
+        } else {
+          state.stability = Math.max(0, state.stability - dt * 0.025);
+        }
+
+        if (hearthHazard || chuteHazard) {
+          state.hazardTimer = Math.min(1, state.hazardTimer + dt * 0.22);
+          state.failReason = hazardMsg;
+        } else {
+          state.hazardTimer = Math.max(0, state.hazardTimer - dt * 0.35);
+        }
+
+        if (state.stability >= 1) {
+          state.score += 100 * state.level;
+          setGameState(GAME_STATES.LEVEL_COMPLETE);
+        } else if (state.hazardTimer >= 1) {
+          setGameState(GAME_STATES.GAME_OVER);
+        }
+      }
+
+      function drawHUD() {
+        const w = state.width;
+        const h = state.height;
+        const cx = state.centerX;
+
+        // Top Stability Bar during gameplay & pause
+        if (state.mode === GAME_STATES.PLAYING || state.mode === GAME_STATES.PAUSED) {
+          const barW = Math.min(280, w * 0.45);
+          const barH = 12;
+          const barX = cx - barW * 0.5;
+          const barY = 26;
+
+          ctx.save();
+          ctx.fillStyle = 'rgba(14, 8, 26, 0.85)';
+          ctx.fillRect(barX, barY, barW, barH);
+
+          const fillW = barW * state.stability;
+          if (fillW > 0.5) {
+            const grad = ctx.createLinearGradient(barX, 0, barX + barW, 0);
+            grad.addColorStop(0, '#78e8a8');
+            grad.addColorStop(1, '#ffe08a');
+            ctx.fillStyle = grad;
+            ctx.fillRect(barX, barY, fillW, barH);
+          }
+
+          ctx.strokeStyle = state.hazardTimer > 0.25
+            ? `rgba(255, 100, 90, ${(0.55 + 0.45 * Math.sin(state.time * 12)).toFixed(3)})`
+            : 'rgba(216, 192, 255, 0.55)';
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(barX, barY, barW, barH);
+
+          ctx.font = '600 11px system-ui, -apple-system, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'bottom';
+          ctx.fillStyle = 'rgba(240, 228, 255, 0.88)';
+          ctx.fillText(`LEVEL ${state.level}  •  STABILITY ${Math.round(state.stability * 100)}%`, cx, barY - 5);
+
+          if (state.hazardTimer > 0.15) {
+            ctx.textBaseline = 'top';
+            ctx.fillStyle = 'rgba(255, 130, 115, 0.92)';
+            ctx.fillText(`WARNING: ${state.failReason}`, cx, barY + barH + 6);
+          }
+          ctx.restore();
+        }
+
+        // State Overlays (Menu, Paused, Level Complete, Game Over)
+        if (state.mode !== GAME_STATES.PLAYING) {
+          ctx.save();
+          ctx.fillStyle = 'rgba(7, 4, 14, 0.62)';
+          ctx.fillRect(0, 0, w, h);
+
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+
+          let title = '';
+          let subtitle = '';
+          if (state.mode === GAME_STATES.MENU) {
+            title = 'GEODE BELLOWS';
+            subtitle = 'Click or press SPACE to ignite the forge';
+          } else if (state.mode === GAME_STATES.PAUSED) {
+            title = 'PAUSED';
+            subtitle = 'Press P or ESC to resume';
+          } else if (state.mode === GAME_STATES.LEVEL_COMPLETE) {
+            title = `LEVEL ${state.level} COMPLETE`;
+            subtitle = 'Click or press SPACE for next level';
+          } else if (state.mode === GAME_STATES.GAME_OVER) {
+            title = 'FORGE UNSTABLE';
+            subtitle = `${state.failReason || 'Balance lost'} — Click or press SPACE to retry`;
+          }
+
+          ctx.font = `700 ${Math.max(26, Math.round(state.minDim * 0.055))}px system-ui, -apple-system, sans-serif`;
+          ctx.fillStyle = '#ffe4b8';
+          ctx.fillText(title, cx, state.centerY - 18);
+
+          ctx.font = `500 ${Math.max(13, Math.round(state.minDim * 0.022))}px system-ui, -apple-system, sans-serif`;
+          ctx.fillStyle = 'rgba(220, 200, 255, 0.85)';
+          ctx.fillText(subtitle, cx, state.centerY + 22);
+          ctx.restore();
+        }
+      }
+
       function update(dt) {
         if (state.mode === GAME_STATES.PAUSED) return;
 
@@ -1343,6 +1486,7 @@
         updateConduits(dt);
         updateShards(dt);
         updateParticles(dt);
+        updateStability(dt);
 
         for (let i = 0; i < state.motes.length; i++) {
           const m = state.motes[i];
@@ -1407,6 +1551,9 @@
 
         // 7. Pressurized Air Pulse & Quartz Sparkle particles
         drawParticles();
+
+        // 8. Stability HUD & state overlays
+        drawHUD();
       }
 
       function updateParticles(dt) {
@@ -1531,6 +1678,18 @@
       }
 
       canvas.addEventListener('pointerdown', (e) => {
+        if (state.mode === GAME_STATES.MENU || state.mode === GAME_STATES.GAME_OVER) {
+          resetLevel(state.level);
+          setGameState(GAME_STATES.PLAYING);
+          return;
+        }
+        if (state.mode === GAME_STATES.LEVEL_COMPLETE) {
+          resetLevel(state.level + 1);
+          setGameState(GAME_STATES.PLAYING);
+          return;
+        }
+        if (state.mode !== GAME_STATES.PLAYING) return;
+
         const rect = canvas.getBoundingClientRect();
         const x = e.clientX - rect.left;
         const y = e.clientY - rect.top;
@@ -1574,6 +1733,27 @@
 
       window.addEventListener('keydown', (e) => {
         if (e.repeat) return;
+        if (e.code === 'Space' || e.code === 'Enter') {
+          if (state.mode === GAME_STATES.MENU || state.mode === GAME_STATES.GAME_OVER) {
+            resetLevel(state.level);
+            setGameState(GAME_STATES.PLAYING);
+            return;
+          }
+          if (state.mode === GAME_STATES.LEVEL_COMPLETE) {
+            resetLevel(state.level + 1);
+            setGameState(GAME_STATES.PLAYING);
+            return;
+          }
+        }
+        if (e.code === 'Escape' || e.code === 'KeyP') {
+          if (state.mode === GAME_STATES.PLAYING) {
+            setGameState(GAME_STATES.PAUSED);
+          } else if (state.mode === GAME_STATES.PAUSED) {
+            setGameState(GAME_STATES.PLAYING);
+          }
+          return;
+        }
+        if (state.mode !== GAME_STATES.PLAYING) return;
         if (e.code === 'Digit1' || e.code === 'KeyQ') {
           toggleJunction(0);
           return;
