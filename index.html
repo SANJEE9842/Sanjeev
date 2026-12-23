@@ -90,6 +90,18 @@
         },
         {
           id: 4,
+          name: 'Amethyst Squall',
+          bladderCount: 3,
+          junctionCount: 2,
+          hearthCount: 2,
+          chuteCount: 2,
+          coolRate: 0.045,
+          spinnerCount: 1,
+          fallingShards: true,
+          stabilityRate: 0.095
+        },
+        {
+          id: 5,
           name: 'Twin Manifolds',
           bladderCount: 4,
           junctionCount: 2,
@@ -588,11 +600,21 @@
           state.pipes.push({ fromType: 'junction', fromIndex: 0, toType: 'chute', toIndex: 1 });
         } else {
           // Full manifold: Bladders -> Junctions -> Hearths -> Output Chutes
+          const bladderPipes = cfg.bladderCount === 3
+            ? [
+                { fromType: 'bladder', fromIndex: 0, toType: 'junction', toIndex: 0 },
+                { fromType: 'bladder', fromIndex: 1, toType: 'junction', toIndex: 0 },
+                { fromType: 'bladder', fromIndex: 1, toType: 'junction', toIndex: 1 },
+                { fromType: 'bladder', fromIndex: 2, toType: 'junction', toIndex: 1 }
+              ]
+            : [
+                { fromType: 'bladder', fromIndex: 0, toType: 'junction', toIndex: 0 },
+                { fromType: 'bladder', fromIndex: 1, toType: 'junction', toIndex: 0 },
+                { fromType: 'bladder', fromIndex: 2, toType: 'junction', toIndex: 1 },
+                { fromType: 'bladder', fromIndex: 3, toType: 'junction', toIndex: 1 }
+              ];
           state.pipes = [
-            { fromType: 'bladder', fromIndex: 0, toType: 'junction', toIndex: 0 },
-            { fromType: 'bladder', fromIndex: 1, toType: 'junction', toIndex: 0 },
-            { fromType: 'bladder', fromIndex: 2, toType: 'junction', toIndex: 1 },
-            { fromType: 'bladder', fromIndex: 3, toType: 'junction', toIndex: 1 },
+            ...bladderPipes,
             { fromType: 'junction', fromIndex: 0, toType: 'hearth', toIndex: 0 },
             { fromType: 'junction', fromIndex: 0, toType: 'hearth', toIndex: 1 },
             { fromType: 'junction', fromIndex: 1, toType: 'hearth', toIndex: 0 },
@@ -777,17 +799,39 @@
             const spawnW = Math.min(state.width * 0.65, state.minDim * 0.72);
             state.fallingShards.push({
               x: state.centerX + (Math.random() - 0.5) * spawnW,
-              y: -24,
+              y: 16,
               vy: 115 + Math.random() * 65,
               radius: Math.max(10, Math.min(16, state.minDim * 0.02)),
               angle: (Math.random() - 0.5) * 0.3,
-              rotSpeed: (Math.random() - 0.5) * 1.4
+              rotSpeed: (Math.random() - 0.5) * 1.4,
+              telegraphTimer: 0.9,
+              dustTimer: 0
             });
           }
         }
 
         for (let i = state.fallingShards.length - 1; i >= 0; i--) {
           const f = state.fallingShards[i];
+          if (f.telegraphTimer > 0) {
+            f.telegraphTimer -= dt;
+            f.dustTimer -= dt;
+            if (f.dustTimer <= 0) {
+              f.dustTimer = 0.14;
+              state.sparkles.push({
+                x: f.x + (Math.random() - 0.5) * 12,
+                y: 18,
+                vx: (Math.random() - 0.5) * 14,
+                vy: 35 + Math.random() * 35,
+                size: 1.8 + Math.random() * 1.6,
+                rotation: Math.random() * Math.PI,
+                rotSpeed: (Math.random() - 0.5) * 4,
+                life: 0,
+                maxLife: 0.38,
+                isWarm: false
+              });
+            }
+            continue;
+          }
           f.y += f.vy * dt;
           f.angle += f.rotSpeed * dt;
 
@@ -847,10 +891,30 @@
           ctx.restore();
         }
 
-        // Falling crystal shards
+        // Falling crystal shards (with subtle ceiling glint telegraph before drop)
         for (let i = 0; i < state.fallingShards.length; i++) {
           const f = state.fallingShards[i];
           const r = f.radius;
+          if (f.telegraphTimer > 0) {
+            const pulse = 0.5 + 0.5 * Math.sin(state.time * 18);
+            const gSz = r * (0.65 + pulse * 0.45);
+            ctx.save();
+            ctx.translate(f.x, 16);
+            ctx.fillStyle = `rgba(232, 200, 255, ${(0.45 + pulse * 0.45).toFixed(3)})`;
+            ctx.beginPath();
+            ctx.moveTo(0, -gSz);
+            ctx.lineTo(gSz * 0.25, -gSz * 0.25);
+            ctx.lineTo(gSz, 0);
+            ctx.lineTo(gSz * 0.25, gSz * 0.25);
+            ctx.lineTo(0, gSz);
+            ctx.lineTo(-gSz * 0.25, gSz * 0.25);
+            ctx.lineTo(-gSz, 0);
+            ctx.lineTo(-gSz * 0.25, -gSz * 0.25);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+            continue;
+          }
           ctx.save();
           ctx.translate(f.x, f.y);
           ctx.rotate(f.angle);
