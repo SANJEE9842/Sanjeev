@@ -448,8 +448,8 @@
           { index: 1, x: 0, y: 0, glow: 0, selectedBranch: 1, arrowAngle: -Math.PI * 0.5, targetArrowAngle: -Math.PI * 0.5, label: '2' }
         ];
         state.hearths = [
-          { index: 0, x: 0, y: 0, glow: 0 },
-          { index: 1, x: 0, y: 0, glow: 0 }
+          { index: 0, x: 0, y: 0, glow: 0, temp: 0.25, targetMin: 0.55, targetMax: 0.82, coolRate: 0.045 },
+          { index: 1, x: 0, y: 0, glow: 0, temp: 0.25, targetMin: 0.55, targetMax: 0.82, coolRate: 0.045 }
         ];
         state.chutes = [
           { index: 0, x: 0, y: 0, glow: 0 },
@@ -566,7 +566,9 @@
           j.arrowAngle += diff * (1 - Math.exp(-16 * dt));
         }
         for (let i = 0; i < state.hearths.length; i++) {
-          state.hearths[i].glow = Math.max(0, state.hearths[i].glow - dt * 1.6);
+          const h = state.hearths[i];
+          h.glow = Math.max(0, h.glow - dt * 1.6);
+          h.temp = Math.max(0, h.temp - h.coolRate * dt);
         }
         for (let i = 0; i < state.chutes.length; i++) {
           state.chutes[i].glow = Math.max(0, state.chutes[i].glow - dt * 1.8);
@@ -580,7 +582,9 @@
             if (pipe.toType === 'junction') {
               state.junctions[pipe.toIndex].glow = Math.min(1, state.junctions[pipe.toIndex].glow + 0.7);
             } else if (pipe.toType === 'hearth') {
-              state.hearths[pipe.toIndex].glow = Math.min(1, state.hearths[pipe.toIndex].glow + 0.85);
+              const hearth = state.hearths[pipe.toIndex];
+              hearth.glow = Math.min(1, hearth.glow + 0.85);
+              hearth.temp = Math.min(1, hearth.temp + 0.14 + pulse.charge * 0.22);
             } else if (pipe.toType === 'chute') {
               state.chutes[pipe.toIndex].glow = Math.min(1, state.chutes[pipe.toIndex].glow + 0.9);
             }
@@ -728,31 +732,82 @@
           ctx.restore();
         }
 
-        // Hearths (warm ember chambers)
+        // Forge Hearths (temperature-reactive glow + circular target zone gauge)
         for (let i = 0; i < state.hearths.length; i++) {
           const h = state.hearths[i];
-          const r = nodeR * 1.35;
+          const r = nodeR * 1.45;
+          const t = h.temp;
+          const inTarget = t >= h.targetMin && t <= h.targetMax;
+
+          // Interpolate core color: deep ember -> molten orange -> white-gold
+          let coreR, coreG, coreB;
+          if (t < 0.5) {
+            const k = t * 2;
+            coreR = Math.round(96 + k * 159);
+            coreG = Math.round(24 + k * 96);
+            coreB = Math.round(16 + k * 24);
+          } else {
+            const k = (t - 0.5) * 2;
+            coreR = 255;
+            coreG = Math.round(120 + k * 124);
+            coreB = Math.round(40 + k * 172);
+          }
+
           ctx.save();
-          const ember = ctx.createRadialGradient(h.x, h.y, 2, h.x, h.y, r * 1.8);
-          ember.addColorStop(0, `rgba(255, 180, 100, ${0.35 + h.glow * 0.55})`);
-          ember.addColorStop(1, 'rgba(255, 90, 40, 0)');
+
+          // Outer heat aura
+          const auraR = r * (1.6 + t * 0.9 + h.glow * 0.4);
+          const ember = ctx.createRadialGradient(h.x, h.y, r * 0.2, h.x, h.y, auraR);
+          ember.addColorStop(0, `rgba(${coreR}, ${coreG}, ${coreB}, ${(0.28 + t * 0.52 + h.glow * 0.2).toFixed(3)})`);
+          ember.addColorStop(1, `rgba(${coreR}, ${Math.round(coreG * 0.5)}, 20, 0)`);
           ctx.fillStyle = ember;
           ctx.beginPath();
-          ctx.arc(h.x, h.y, r * 1.8, 0, Math.PI * 2);
+          ctx.arc(h.x, h.y, auraR, 0, Math.PI * 2);
           ctx.fill();
 
+          // Hearth chamber body
           ctx.beginPath();
           ctx.arc(h.x, h.y, r, 0, Math.PI * 2);
-          ctx.fillStyle = '#2d1410';
+          ctx.fillStyle = '#24100d';
           ctx.fill();
-          ctx.lineWidth = 2.5;
-          ctx.strokeStyle = '#9c5434';
+
+          // Glowing inner core
+          ctx.beginPath();
+          ctx.arc(h.x, h.y, r * (0.52 + t * 0.14), 0, Math.PI * 2);
+          ctx.fillStyle = `rgb(${coreR}, ${coreG}, ${coreB})`;
+          ctx.fill();
+
+          // Circular temperature gauge around rim (-135 deg to +135 deg)
+          const gaugeR = r + 5;
+          const startA = Math.PI * 0.75;
+          const spanA = Math.PI * 1.5;
+
+          // Gauge background track
+          ctx.beginPath();
+          ctx.arc(h.x, h.y, gaugeR, startA, startA + spanA);
+          ctx.strokeStyle = 'rgba(255, 220, 190, 0.16)';
+          ctx.lineWidth = 3.5;
+          ctx.lineCap = 'round';
           ctx.stroke();
 
+          // Target temperature zone arc
+          const zStart = startA + h.targetMin * spanA;
+          const zEnd = startA + h.targetMax * spanA;
           ctx.beginPath();
-          ctx.arc(h.x, h.y, r * 0.52, 0, Math.PI * 2);
-          ctx.fillStyle = `rgba(255, 152, 82, ${0.5 + h.glow * 0.5})`;
-          ctx.fill();
+          ctx.arc(h.x, h.y, gaugeR, zStart, zEnd);
+          ctx.strokeStyle = inTarget ? 'rgba(130, 245, 175, 0.9)' : 'rgba(130, 245, 175, 0.42)';
+          ctx.lineWidth = 4.5;
+          ctx.stroke();
+
+          // Current temperature fill arc
+          if (t > 0.01) {
+            ctx.beginPath();
+            ctx.arc(h.x, h.y, gaugeR, startA, startA + t * spanA);
+            ctx.strokeStyle = inTarget ? '#a6ffcb' : `rgb(${coreR}, ${coreG}, ${coreB})`;
+            ctx.lineWidth = 2.5;
+            ctx.stroke();
+          }
+
           ctx.restore();
         }
 
