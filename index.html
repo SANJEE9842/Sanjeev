@@ -456,8 +456,8 @@
           { fromIndex: 0, toIndex: 1, flow: 0, spawnTimer: 0, embers: [] }
         ];
         state.chutes = [
-          { index: 0, x: 0, y: 0, glow: 0 },
-          { index: 1, x: 0, y: 0, glow: 0 }
+          { index: 0, label: 'LEFT', x: 0, y: 0, glow: 0, throughput: 0, displayFill: 0, targetThroughput: 10 },
+          { index: 1, label: 'RIGHT', x: 0, y: 0, glow: 0, throughput: 0, displayFill: 0, targetThroughput: 10 }
         ];
 
         // Define spline connections: Bladders -> Junctions -> Hearths -> Output Chutes
@@ -575,7 +575,10 @@
           h.temp = Math.max(0, h.temp - h.coolRate * dt);
         }
         for (let i = 0; i < state.chutes.length; i++) {
-          state.chutes[i].glow = Math.max(0, state.chutes[i].glow - dt * 1.8);
+          const c = state.chutes[i];
+          c.glow = Math.max(0, c.glow - dt * 1.8);
+          const targetFill = Math.min(1, c.throughput / c.targetThroughput);
+          c.displayFill += (targetFill - c.displayFill) * (1 - Math.exp(-8 * dt));
         }
 
         for (let i = state.pipePulses.length - 1; i >= 0; i--) {
@@ -590,7 +593,9 @@
               hearth.glow = Math.min(1, hearth.glow + 0.85);
               hearth.temp = Math.min(1, hearth.temp + 0.14 + pulse.charge * 0.22);
             } else if (pipe.toType === 'chute') {
-              state.chutes[pipe.toIndex].glow = Math.min(1, state.chutes[pipe.toIndex].glow + 0.9);
+              const chute = state.chutes[pipe.toIndex];
+              chute.glow = Math.min(1, chute.glow + 0.9);
+              chute.throughput += 0.6 + pulse.charge * 0.9;
             }
 
             // Forward pulse to outgoing pipes from junctions (selected branch only) or hearths
@@ -908,10 +913,10 @@
           ctx.restore();
         }
 
-        // Output Chutes (crystal exhaust vents)
+        // Output Chutes (crystal exhaust vents + animated throughput fill bars)
         for (let i = 0; i < state.chutes.length; i++) {
           const c = state.chutes[i];
-          const r = nodeR * 1.1;
+          const r = nodeR * 1.15;
           ctx.save();
           ctx.beginPath();
           ctx.moveTo(c.x - r, c.y + r * 0.5);
@@ -924,6 +929,76 @@
           ctx.lineWidth = 2;
           ctx.strokeStyle = c.glow > 0.05 ? `rgba(255, 224, 178, ${0.55 + c.glow * 0.45})` : 'rgba(178, 140, 238, 0.55)';
           ctx.stroke();
+
+          // Animated throughput fill bar above each chute
+          const barW = Math.max(64, r * 4.4);
+          const barH = 8;
+          const barX = c.x - barW * 0.5;
+          const barY = c.y - r * 1.65;
+
+          ctx.fillStyle = 'rgba(18, 10, 32, 0.85)';
+          ctx.fillRect(barX, barY, barW, barH);
+
+          const fillW = barW * Math.max(0, Math.min(1, c.displayFill));
+          if (fillW > 0.5) {
+            const barGrad = ctx.createLinearGradient(barX, 0, barX + barW, 0);
+            barGrad.addColorStop(0, '#9d6bff');
+            barGrad.addColorStop(1, '#ffb86c');
+            ctx.fillStyle = barGrad;
+            ctx.fillRect(barX, barY, fillW, barH);
+          }
+
+          ctx.strokeStyle = 'rgba(216, 192, 255, 0.45)';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(barX, barY, barW, barH);
+
+          ctx.font = '600 10px system-ui, -apple-system, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'bottom';
+          ctx.fillStyle = 'rgba(235, 220, 255, 0.78)';
+          ctx.fillText(`${c.label} ${c.throughput.toFixed(1)}`, c.x, barY - 3);
+          ctx.restore();
+        }
+
+        // Balance indicator between Left and Right Output Chutes
+        if (state.chutes.length >= 2) {
+          const left = state.chutes[0].throughput;
+          const right = state.chutes[1].throughput;
+          const total = left + right;
+          const ratio = total > 0.01 ? left / total : 0.5;
+          const inTolerance = ratio >= 0.35 && ratio <= 0.65;
+
+          const balW = Math.min(200, state.width * 0.32);
+          const balH = 10;
+          const balX = state.centerX - balW * 0.5;
+          const balY = state.chutes[0].y - nodeR * 1.15 - 6;
+
+          ctx.save();
+          // Track
+          ctx.fillStyle = 'rgba(16, 8, 28, 0.85)';
+          ctx.fillRect(balX, balY, balW, balH);
+
+          // Fair tolerance window (35% - 65%)
+          const tolX = balX + balW * 0.35;
+          const tolW = balW * 0.3;
+          ctx.fillStyle = inTolerance ? 'rgba(130, 245, 175, 0.28)' : 'rgba(255, 120, 100, 0.22)';
+          ctx.fillRect(tolX, balY, tolW, balH);
+
+          // Border
+          ctx.strokeStyle = inTolerance ? 'rgba(130, 245, 175, 0.65)' : 'rgba(255, 130, 110, 0.65)';
+          ctx.lineWidth = 1.2;
+          ctx.strokeRect(balX, balY, balW, balH);
+
+          // Ratio marker
+          const markerX = balX + balW * ratio;
+          ctx.fillStyle = inTolerance ? '#a6ffcb' : '#ff9478';
+          ctx.fillRect(markerX - 2.5, balY - 2, 5, balH + 4);
+
+          ctx.font = '600 10px system-ui, -apple-system, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'bottom';
+          ctx.fillStyle = inTolerance ? 'rgba(166, 255, 203, 0.88)' : 'rgba(255, 160, 140, 0.9)';
+          ctx.fillText(inTolerance ? 'BALANCED' : 'SKEWED', state.centerX, balY - 3);
           ctx.restore();
         }
       }
