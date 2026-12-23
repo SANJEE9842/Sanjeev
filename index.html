@@ -51,6 +51,38 @@
       const BLADDER_KEYS = ['KeyA', 'KeyS', 'KeyD', 'KeyF'];
       const BLADDER_LABELS = ['A', 'S', 'D', 'F'];
 
+      const LEVELS = [
+        {
+          id: 1,
+          name: 'First Spark',
+          bladderCount: 2,
+          junctionCount: 0,
+          hearthCount: 1,
+          chuteCount: 1,
+          coolRate: 0.025,
+          spinnerCount: 0,
+          fallingShards: false,
+          stabilityRate: 0.14
+        },
+        {
+          id: 2,
+          name: 'Twin Manifolds',
+          bladderCount: 4,
+          junctionCount: 2,
+          hearthCount: 2,
+          chuteCount: 2,
+          coolRate: 0.045,
+          spinnerCount: 2,
+          fallingShards: true,
+          stabilityRate: 0.10
+        }
+      ];
+
+      function getLevelConfig(levelNumber = state.level) {
+        const idx = Math.max(0, Math.min(LEVELS.length - 1, levelNumber - 1));
+        return LEVELS[idx];
+      }
+
       const state = {
         mode: GAME_STATES.MENU,
         level: 1,
@@ -344,21 +376,25 @@
       }
 
       function initBladders() {
-        state.bladders = BLADDER_LABELS.map((label, index) => ({
-          index,
-          label,
-          keyCode: BLADDER_KEYS[index],
-          x: 0,
-          y: 0,
-          radius: 40,
-          isHeld: false,
-          compression: 0,
-          compressionVel: 0,
-          pressure: 0,
-          lockTimer: 0,
-          dent: 0,
-          pulsePhase: index * 1.1
-        }));
+        const cfg = getLevelConfig();
+        state.bladders = [];
+        for (let index = 0; index < cfg.bladderCount; index++) {
+          state.bladders.push({
+            index,
+            label: BLADDER_LABELS[index],
+            keyCode: BLADDER_KEYS[index],
+            x: 0,
+            y: 0,
+            radius: 40,
+            isHeld: false,
+            compression: 0,
+            compressionVel: 0,
+            pressure: 0,
+            lockTimer: 0,
+            dent: 0,
+            pulsePhase: index * 1.1
+          });
+        }
         layoutBladders();
       }
 
@@ -463,35 +499,76 @@
       }
 
       function initPipeNetwork() {
-        state.junctions = [
-          { index: 0, x: 0, y: 0, glow: 0, selectedBranch: 0, arrowAngle: -Math.PI * 0.5, targetArrowAngle: -Math.PI * 0.5, label: '1' },
-          { index: 1, x: 0, y: 0, glow: 0, selectedBranch: 1, arrowAngle: -Math.PI * 0.5, targetArrowAngle: -Math.PI * 0.5, label: '2' }
-        ];
-        state.hearths = [
-          { index: 0, x: 0, y: 0, glow: 0, temp: 0.25, targetMin: 0.55, targetMax: 0.82, coolRate: 0.045 },
-          { index: 1, x: 0, y: 0, glow: 0, temp: 0.25, targetMin: 0.55, targetMax: 0.82, coolRate: 0.045 }
-        ];
-        state.conduits = [
-          { fromIndex: 0, toIndex: 1, flow: 0, spawnTimer: 0, embers: [] }
-        ];
-        state.chutes = [
-          { index: 0, label: 'LEFT', x: 0, y: 0, glow: 0, throughput: 0, displayFill: 0, targetThroughput: 10 },
-          { index: 1, label: 'RIGHT', x: 0, y: 0, glow: 0, throughput: 0, displayFill: 0, targetThroughput: 10 }
-        ];
+        const cfg = getLevelConfig();
+        state.junctions = [];
+        for (let i = 0; i < cfg.junctionCount; i++) {
+          state.junctions.push({
+            index: i,
+            x: 0,
+            y: 0,
+            glow: 0,
+            selectedBranch: i % 2,
+            arrowAngle: -Math.PI * 0.5,
+            targetArrowAngle: -Math.PI * 0.5,
+            label: String(i + 1)
+          });
+        }
 
-        // Define spline connections: Bladders -> Junctions -> Hearths -> Output Chutes
-        state.pipes = [
-          { fromType: 'bladder', fromIndex: 0, toType: 'junction', toIndex: 0 },
-          { fromType: 'bladder', fromIndex: 1, toType: 'junction', toIndex: 0 },
-          { fromType: 'bladder', fromIndex: 2, toType: 'junction', toIndex: 1 },
-          { fromType: 'bladder', fromIndex: 3, toType: 'junction', toIndex: 1 },
-          { fromType: 'junction', fromIndex: 0, toType: 'hearth', toIndex: 0 },
-          { fromType: 'junction', fromIndex: 0, toType: 'hearth', toIndex: 1 },
-          { fromType: 'junction', fromIndex: 1, toType: 'hearth', toIndex: 0 },
-          { fromType: 'junction', fromIndex: 1, toType: 'hearth', toIndex: 1 },
-          { fromType: 'hearth', fromIndex: 0, toType: 'chute', toIndex: 0 },
-          { fromType: 'hearth', fromIndex: 1, toType: 'chute', toIndex: 1 }
-        ];
+        state.hearths = [];
+        for (let i = 0; i < cfg.hearthCount; i++) {
+          state.hearths.push({
+            index: i,
+            x: 0,
+            y: 0,
+            glow: 0,
+            temp: 0.25,
+            targetMin: 0.55,
+            targetMax: 0.82,
+            coolRate: cfg.coolRate
+          });
+        }
+
+        state.conduits = cfg.hearthCount >= 2
+          ? [{ fromIndex: 0, toIndex: 1, flow: 0, spawnTimer: 0, embers: [] }]
+          : [];
+
+        state.chutes = [];
+        const chuteLabels = cfg.chuteCount === 1 ? ['OUT'] : ['LEFT', 'RIGHT'];
+        for (let i = 0; i < cfg.chuteCount; i++) {
+          state.chutes.push({
+            index: i,
+            label: chuteLabels[i],
+            x: 0,
+            y: 0,
+            glow: 0,
+            throughput: 0,
+            displayFill: 0,
+            targetThroughput: 10
+          });
+        }
+
+        state.pipes = [];
+        if (cfg.junctionCount === 0) {
+          // Direct pipes: Bladders -> Hearth 0 -> Chute 0
+          for (let i = 0; i < cfg.bladderCount; i++) {
+            state.pipes.push({ fromType: 'bladder', fromIndex: i, toType: 'hearth', toIndex: 0 });
+          }
+          state.pipes.push({ fromType: 'hearth', fromIndex: 0, toType: 'chute', toIndex: 0 });
+        } else {
+          // Full manifold: Bladders -> Junctions -> Hearths -> Output Chutes
+          state.pipes = [
+            { fromType: 'bladder', fromIndex: 0, toType: 'junction', toIndex: 0 },
+            { fromType: 'bladder', fromIndex: 1, toType: 'junction', toIndex: 0 },
+            { fromType: 'bladder', fromIndex: 2, toType: 'junction', toIndex: 1 },
+            { fromType: 'bladder', fromIndex: 3, toType: 'junction', toIndex: 1 },
+            { fromType: 'junction', fromIndex: 0, toType: 'hearth', toIndex: 0 },
+            { fromType: 'junction', fromIndex: 0, toType: 'hearth', toIndex: 1 },
+            { fromType: 'junction', fromIndex: 1, toType: 'hearth', toIndex: 0 },
+            { fromType: 'junction', fromIndex: 1, toType: 'hearth', toIndex: 1 },
+            { fromType: 'hearth', fromIndex: 0, toType: 'chute', toIndex: 0 },
+            { fromType: 'hearth', fromIndex: 1, toType: 'chute', toIndex: 1 }
+          ];
+        }
 
         layoutPipeNetwork();
       }
@@ -514,25 +591,37 @@
       }
 
       function layoutPipeNetwork() {
-        if (!state.junctions.length) return;
+        if (!state.hearths.length) return;
         const cx = state.centerX;
         const cy = state.centerY;
         const spreadX = Math.min(state.width * 0.24, state.minDim * 0.26);
 
-        state.junctions[0].x = cx - spreadX * 0.72;
-        state.junctions[0].y = cy + state.minDim * 0.04;
-        state.junctions[1].x = cx + spreadX * 0.72;
-        state.junctions[1].y = cy + state.minDim * 0.04;
+        if (state.junctions.length >= 2) {
+          state.junctions[0].x = cx - spreadX * 0.72;
+          state.junctions[0].y = cy + state.minDim * 0.04;
+          state.junctions[1].x = cx + spreadX * 0.72;
+          state.junctions[1].y = cy + state.minDim * 0.04;
+        }
 
-        state.hearths[0].x = cx - spreadX * 0.58;
-        state.hearths[0].y = cy - state.minDim * 0.14;
-        state.hearths[1].x = cx + spreadX * 0.58;
-        state.hearths[1].y = cy - state.minDim * 0.14;
+        if (state.hearths.length === 1) {
+          state.hearths[0].x = cx;
+          state.hearths[0].y = cy - state.minDim * 0.08;
+        } else {
+          state.hearths[0].x = cx - spreadX * 0.58;
+          state.hearths[0].y = cy - state.minDim * 0.14;
+          state.hearths[1].x = cx + spreadX * 0.58;
+          state.hearths[1].y = cy - state.minDim * 0.14;
+        }
 
-        state.chutes[0].x = cx - spreadX * 0.85;
-        state.chutes[0].y = cy - state.minDim * 0.31;
-        state.chutes[1].x = cx + spreadX * 0.85;
-        state.chutes[1].y = cy - state.minDim * 0.31;
+        if (state.chutes.length === 1) {
+          state.chutes[0].x = cx;
+          state.chutes[0].y = cy - state.minDim * 0.28;
+        } else if (state.chutes.length >= 2) {
+          state.chutes[0].x = cx - spreadX * 0.85;
+          state.chutes[0].y = cy - state.minDim * 0.31;
+          state.chutes[1].x = cx + spreadX * 0.85;
+          state.chutes[1].y = cy - state.minDim * 0.31;
+        }
 
         for (let i = 0; i < state.pipes.length; i++) {
           const pipe = state.pipes[i];
@@ -582,10 +671,18 @@
       }
 
       function initSpinners() {
-        state.spinners = [
-          { x: 0, y: 0, radius: 18, angle: 0, rotSpeed: 1.8, hitFlash: 0 },
-          { x: 0, y: 0, radius: 18, angle: Math.PI * 0.25, rotSpeed: -1.8, hitFlash: 0 }
-        ];
+        const cfg = getLevelConfig();
+        state.spinners = [];
+        for (let i = 0; i < cfg.spinnerCount; i++) {
+          state.spinners.push({
+            x: 0,
+            y: 0,
+            radius: 18,
+            angle: i * Math.PI * 0.25,
+            rotSpeed: i % 2 === 0 ? 1.8 : -1.8,
+            hitFlash: 0
+          });
+        }
         layoutSpinners();
       }
 
@@ -628,19 +725,21 @@
           s.hitFlash = Math.max(0, s.hitFlash - dt * 4);
         }
 
-        // Periodic falling shards from the geode ceiling
-        state.shardSpawnTimer -= dt;
-        if (state.shardSpawnTimer <= 0) {
-          state.shardSpawnTimer = 2.6 + Math.random() * 2.2;
-          const spawnW = Math.min(state.width * 0.65, state.minDim * 0.72);
-          state.fallingShards.push({
-            x: state.centerX + (Math.random() - 0.5) * spawnW,
-            y: -24,
-            vy: 115 + Math.random() * 65,
-            radius: Math.max(10, Math.min(16, state.minDim * 0.02)),
-            angle: (Math.random() - 0.5) * 0.3,
-            rotSpeed: (Math.random() - 0.5) * 1.4
-          });
+        // Periodic falling shards from the geode ceiling (when enabled for level)
+        if (getLevelConfig().fallingShards) {
+          state.shardSpawnTimer -= dt;
+          if (state.shardSpawnTimer <= 0) {
+            state.shardSpawnTimer = 2.6 + Math.random() * 2.2;
+            const spawnW = Math.min(state.width * 0.65, state.minDim * 0.72);
+            state.fallingShards.push({
+              x: state.centerX + (Math.random() - 0.5) * spawnW,
+              y: -24,
+              vy: 115 + Math.random() * 65,
+              radius: Math.max(10, Math.min(16, state.minDim * 0.02)),
+              angle: (Math.random() - 0.5) * 0.3,
+              rotSpeed: (Math.random() - 0.5) * 1.4
+            });
+          }
         }
 
         for (let i = state.fallingShards.length - 1; i >= 0; i--) {
@@ -1370,8 +1469,9 @@
           }
         }
 
+        const cfg = getLevelConfig();
         if (allHearthsInBand && chutesBalanced) {
-          state.stability = Math.min(1, state.stability + dt * 0.1);
+          state.stability = Math.min(1, state.stability + dt * cfg.stabilityRate);
         } else {
           state.stability = Math.max(0, state.stability - dt * 0.025);
         }
@@ -1426,7 +1526,7 @@
           ctx.textAlign = 'center';
           ctx.textBaseline = 'bottom';
           ctx.fillStyle = 'rgba(240, 228, 255, 0.88)';
-          ctx.fillText(`LEVEL ${state.level}  •  STABILITY ${Math.round(state.stability * 100)}%`, cx, barY - 5);
+          ctx.fillText(`LEVEL ${state.level}: ${getLevelConfig().name.toUpperCase()}  •  STABILITY ${Math.round(state.stability * 100)}%`, cx, barY - 5);
 
           if (state.hazardTimer > 0.15) {
             ctx.textBaseline = 'top';
